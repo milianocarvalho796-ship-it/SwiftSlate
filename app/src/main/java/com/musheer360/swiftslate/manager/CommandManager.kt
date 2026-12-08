@@ -36,11 +36,15 @@ class CommandManager(context: Context) {
     // accessibility service's bind path, where an escape would kill the whole process (#125).
     private var aiCommandsSeeded =
         try { prefs.getBoolean("ai_commands_seeded", false) } catch (_: Exception) { false }
+    @Volatile
+    private var jarvisCommandSeeded =
+        try { prefs.getBoolean("jarvis_command_seeded", false) } catch (_: Exception) { false }
 
     companion object {
         const val DEFAULT_PREFIX = "?"
         const val PREF_TRIGGER_PREFIX = "trigger_prefix"
         private const val CACHE_TTL_MS = 5_000L
+        private val DEFAULT_COMMAND_SEED_LOCK = Any()
 
         /** Limits enforced on every write path — see [isValidCommand] / [importCommands]. */
         const val MAX_TRIGGER_LENGTH = 50
@@ -78,7 +82,8 @@ class CommandManager(context: Context) {
         "casual" to "Rewrite in a casual, friendly tone.",
         "emoji" to "Add relevant emojis throughout.",
         "human" to "Rewrite to sound naturally human, not AI-generated. Never use emdashes or semicolons, use commas or periods instead. Drop AI clichés and filler phrases. Use contractions, everyday words, and varied sentence lengths. Keep all facts, names, and numbers intact.",
-        "reply" to "Generate a contextual reply to this message."
+        "reply" to "Generate a contextual reply to this message.",
+        "jarvis" to "Act as a concise, intelligent personal assistant. Translate the selected text when a target language is specified or clearly implied; otherwise improve its grammar, clarity, and flow. Preserve the original meaning, facts, names, and numbers. Return only the translated or improved text."
     )
 
     /** Drops the cache and its validity key so the next [getCommands] rebuilds from prefs. */
@@ -162,12 +167,38 @@ class CommandManager(context: Context) {
         aiCommandsSeeded = true
     }
 
+    private fun seedJarvisCommandIfNeeded() {
+        if (jarvisCommandSeeded) return
+        val prefix = getTriggerPrefix()
+        val trigger = "${prefix}jarvis"
+        val customStr = prefs.getString("custom_commands", "[]") ?: "[]"
+        val arr = try { JSONArray(customStr) } catch (_: Exception) { JSONArray() }
+        val alreadyPresent = (0 until arr.length())
+            .any { arr.optJSONObject(it)?.optString("trigger") == trigger }
+        val editor = prefs.edit()
+        if (!alreadyPresent) {
+            val prompt = defaultAiDefinitions.first { it.first == "jarvis" }.second
+            arr.put(JSONObject().apply {
+                put("trigger", trigger)
+                put("prompt", prompt)
+                put("type", CommandType.AI.name)
+            })
+            editor.putString("custom_commands", arr.toString())
+            invalidateCache()
+        }
+        editor.putBoolean("jarvis_command_seeded", true).apply()
+        jarvisCommandSeeded = true
+    }
+
     @Volatile
     private var migrating = false
 
     @Synchronized fun getCommands(): List<Command> {
-        if (!aiCommandsSeeded) {
-            seedDefaultAiCommands()
+        synchronized(DEFAULT_COMMAND_SEED_LOCK) {
+            if (!aiCommandsSeeded) {
+                seedDefaultAiCommands()
+            }
+            seedJarvisCommandIfNeeded()
         }
         val now = System.currentTimeMillis()
         val cached = cachedCommands

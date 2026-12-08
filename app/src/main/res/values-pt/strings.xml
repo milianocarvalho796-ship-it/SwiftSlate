@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">SwiftSlate</string>
     <string name="accessibility_service_label">Assistente SwiftSlate</string>
-    <string name="accessibility_service_desc">Fornece substituições de texto baseadas em IA em todo o sistema quando comandos de acionamento são digitados.</string>
+    <string name="accessibility_service_desc">Disponibiliza substituições de texto por IA em todo o sistema. Os pedidos de voz são confirmados antes de ler texto acessível, capturar o ecrã para o Gemini ou clicar num controlo acessível.</string>
 
     <!-- Dashboard -->
     <string name="dashboard_title">Painel</string>
@@ -149,4 +149,38 @@
     <string name="dashboard_service_killed_title">O SwiftSlate foi interrompido</string>
     <string name="dashboard_service_killed_message">O serviço em segundo plano parou inesperadamente. Volte a ativá-lo nas definições de acessibilidade para continuar a usar comandos.</string>
     <string name="dashboard_service_killed_dismiss">Dispensar</string>
+    <string name="voice_assistant_title">Assistente de voz Jarvis</string>
+    <string name="voice_assistant_description">Ative a escuta para usar a palavra de ativação Jarvis offline. O modelo de voz em português é descarregado uma vez; depois, o reconhecimento é local. Diga “Jarvis, analisar o ecrã”, “Jarvis, ler o ecrã” ou “Jarvis, clique em Enviar”. A leitura, a análise e os cliques requerem confirmação.</string>
+    <string name="voice_assistant_enable">Ativar escuta</string>
+    <string name="voice_assistant_disable">Parar escuta</string>
+    <string name="voice_notification_title">O Jarvis está a ouvir</string>
+    <string name="voice_notification_channel">Assistente de voz Jarvis</string>
+    <string name="voice_state_starting">A iniciar o reconhecimento de voz offline…</string>
+    <string name="voice_state_downloading">A descarregar o modelo de voz offline: %1$d%%</string>
+    <string name="voice_state_listening">Diga “Jarvis” e, em seguida, um comando.</string>
+    <string name="voice_stop">Parar</string>
+    <string name="voice_error_microphone_permission">A permissão do microfone é necessária. Volte a ativar a escuta no SwiftSlate.</string>
+    <string name="voice_error_unavailable">Não foi possível iniciar o reconhecimento de voz offline.</string>
+    <string name="voice_confirmation_channel">Confirmações de ações do Jarvis</string>
+    <string name="voice_confirmation_title">Confirmar ação do Jarvis</string>
+    <string name="voice_confirmation_tap">Toque para rever a ação pedida.</string>
+    <string name="voice_confirmation_confirm">Confirmar</string>
+    <string name="voice_confirmation_cancel">Cancelar</string>
+    <string name="voice_confirm_screen_upload">Capturar o ecrã atual e enviá-lo uma vez para o Gemini configurado? Isto pode gerar custos de API. A imagem não será guardada.</string>
+    <string name="voice_confirm_read_screen">Ler em voz alta o texto acessível do ecrã atual?</string>
+    <string name="voice_confirm_click">Clicar no controlo acessível “%1$s” da janela atual?</string>
+    <string name="voice_error_screenshot_unsupported">A captura de ecrã requer Android 11 ou posterior.</string>
+    <string name="voice_error_screenshot_too_large">A imagem do ecrã é demasiado grande para ser enviada em segurança.</string>
+    <string name="voice_error_screenshot">Não foi possível capturar o ecrã atual.</string>
+    <string name="voice_error_gemini_provider">Selecione Google Gemini nas Definições para analisar o ecrã.</string>
+    <string name="voice_error_analysis">O Gemini não conseguiu analisar o ecrã atual.</string>
+    <string name="voice_error_no_available_key">Não há nenhuma chave Gemini disponível. Verifique as chaves ou aguarde que o limite de utilização seja reposto.</string>
+    <string name="voice_error_no_screen_text">Não foi encontrado texto legível na janela atual.</string>
+    <string name="voice_error_control_not_found">Não foi possível encontrar um controlo clicável com o rótulo “%1$s” na janela atual.</string>
+    <string name="voice_error_control_ambiguous">Há mais de um controlo clicável com o rótulo “%1$s”. Não foi clicado nenhum.</string>
+    <string name="voice_error_control_scan_incomplete">Não foi possível inspecionar a janela inteira com segurança. Não foi clicado nada.</string>
+    <string name="voice_error_control_click_failed">Foi encontrado “%1$s”, mas não foi possível ativá-lo.</string>
+    <string name="voice_click_completed">“%1$s” foi clicado.</string>
+    <string name="voice_error_accessibility_disabled">Ative o serviço de acessibilidade do SwiftSlate antes de usar esta ação.</string>
+    <string name="voice_error_enable_accessibility">Ative o serviço de acessibilidade do SwiftSlate antes de ativar o Jarvis.</string>
 </resources>

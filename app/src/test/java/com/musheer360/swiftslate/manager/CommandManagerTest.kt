@@ -43,6 +43,14 @@ class CommandManagerTest {
     }
 
     @Test
+    fun findCommand_withJarvisTrigger_returnsPersonalAssistantCommand() {
+        val result = commandManager.findCommand("selected text?jarvis")
+        assertNotNull(result)
+        assertEquals("?jarvis", result!!.trigger)
+        assertTrue(result.prompt.contains("intelligent personal assistant"))
+    }
+
+    @Test
     fun findCommand_withUndoTrigger_returnsUndoCommand() {
         val result = commandManager.findCommand("text?undo")
         assertNotNull(result)
@@ -90,9 +98,9 @@ class CommandManagerTest {
     // --- getCommands ---
 
     @Test
-    fun getCommands_returnsFifteenBuiltInByDefault() {
+    fun getCommands_includesSystemAndDefaultAiCommands() {
         val commands = commandManager.getCommands()
-        assertEquals(15, commands.size)
+        assertEquals(16, commands.size)
     }
 
     @Test
@@ -107,17 +115,42 @@ class CommandManagerTest {
     @Test
     fun getCommands_aiCommandsHaveIsBuiltInFalse() {
         val commands = commandManager.getCommands()
-        val aiTriggers = listOf("?fix", "?improve", "?shorten", "?expand", "?formal", "?casual", "?emoji", "?human", "?reply")
+        val aiTriggers = listOf("?fix", "?improve", "?shorten", "?expand", "?formal", "?casual", "?emoji", "?human", "?reply", "?jarvis")
         val aiCommands = commands.filter { it.trigger in aiTriggers }
-        assertEquals(9, aiCommands.size)
+        assertEquals(10, aiCommands.size)
         assertTrue(aiCommands.all { !it.isBuiltIn })
+    }
+
+    @Test
+    fun getCommands_migratesJarvisIntoExistingInstallWithoutOverwritingCustomCommands() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val commandsPrefs = context.getSharedPreferences("commands", 0)
+        commandsPrefs.edit()
+            .putBoolean("ai_commands_seeded", true)
+            .putString(
+                "custom_commands",
+                JSONArray().put(
+                    JSONObject()
+                        .put("trigger", "?personal")
+                        .put("prompt", "Keep this command")
+                        .put("type", CommandType.AI.name)
+                ).toString()
+            )
+            .commit()
+
+        val upgradedManager = CommandManager(context)
+        val commands = upgradedManager.getCommands()
+
+        assertEquals("Keep this command", commands.single { it.trigger == "?personal" }.prompt)
+        assertTrue(commands.any { it.trigger == "?jarvis" })
+        assertEquals(1, commands.count { it.trigger == "?jarvis" })
     }
 
     @Test
     fun getCommands_afterAddingCustom_includesIt() {
         commandManager.saveCustomCommand(Command("?myCmd", "do something"))
         val commands = commandManager.getCommands()
-        assertEquals(16, commands.size)
+        assertEquals(17, commands.size)
         assertTrue(commands.any { it.trigger == "?myCmd" })
     }
 

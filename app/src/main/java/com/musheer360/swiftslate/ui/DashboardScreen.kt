@@ -1,11 +1,17 @@
 package com.musheer360.swiftslate.ui
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -25,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.musheer360.swiftslate.R
@@ -32,6 +39,7 @@ import com.musheer360.swiftslate.SwiftSlateApp
 import com.musheer360.swiftslate.manager.CommandManager
 import com.musheer360.swiftslate.manager.KeyManager
 import com.musheer360.swiftslate.manager.StatsManager
+import com.musheer360.swiftslate.service.VoiceCommandService
 import com.musheer360.swiftslate.ui.components.LocalSlateRhythm
 import com.musheer360.swiftslate.ui.components.ScreenTitle
 import com.musheer360.swiftslate.ui.components.SlateCard
@@ -102,6 +110,50 @@ fun DashboardScreen(keyManager: KeyManager, commandManager: CommandManager, stat
     // Set when the process died unexpectedly (crash marker) or the framework holds the service
     // in the crashed limbo (hidden flag) — the enabled-state check cannot see either.
     var showKilledBanner by remember { mutableStateOf(false) }
+    var voiceEnabled by remember {
+        mutableStateOf(context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getBoolean(VoiceCommandService.PREF_ENABLED, false))
+    }
+
+    fun startVoiceService() {
+        if (!checkServiceEnabled(context)) {
+            Toast.makeText(context, R.string.voice_error_enable_accessibility, Toast.LENGTH_LONG).show()
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        val intent = Intent(context, VoiceCommandService::class.java)
+            .setAction(VoiceCommandService.ACTION_START)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(context, intent)
+        } else {
+            context.startService(intent)
+        }
+        voiceEnabled = true
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceService()
+    }
+
+    fun requestNotificationsThenStart() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            startVoiceService()
+        }
+    }
+
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) requestNotificationsThenStart()
+    }
 
     // Stats state
     var monthlyRequests by remember { mutableIntStateOf(statsManager.monthlyRequests) }
@@ -122,19 +174,25 @@ fun DashboardScreen(keyManager: KeyManager, commandManager: CommandManager, stat
     LaunchedEffect(lifecycleOwner) {
         val lifecycle = lifecycleOwner.lifecycle
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val (newEnabled, newKeyCount, killed) = withContext(Dispatchers.IO) {
+            val (newEnabled, newKeyCount, voiceState) = withContext(Dispatchers.IO) {
+                val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 Triple(
                     checkServiceEnabled(context),
                     keyManager.getKeys().size,
-                    readCrashMarker(context) > 0L || isServiceCrashed(context)
+                    Pair(
+                        readCrashMarker(context) > 0L || isServiceCrashed(context),
+                        prefs.getBoolean(VoiceCommandService.PREF_ENABLED, false)
+                    )
                 )
             }
+            val (killed, newVoiceEnabled) = voiceState
             isServiceEnabled = newEnabled
             keyCount = newKeyCount
             monthlyRequests = statsManager.monthlyRequests
             favoriteCommand = statsManager.favoriteCommand
             dailyCounts = statsManager.dailyCounts()
             showKilledBanner = killed
+            voiceEnabled = newVoiceEnabled
         }
     }
 
@@ -215,6 +273,48 @@ fun DashboardScreen(keyManager: KeyManager, commandManager: CommandManager, stat
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = rhythm.bodySize,
                     modifier = Modifier.padding(top = rhythm.formGap)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(rhythm.cardGap))
+
+        SlateCard {
+            Text(
+                text = stringResource(R.string.voice_assistant_title),
+                fontSize = rhythm.emphasisSize,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(rhythm.tightGap))
+            Text(
+                text = stringResource(R.string.voice_assistant_description),
+                fontSize = rhythm.bodySize,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(rhythm.groupGap))
+            Button(
+                onClick = {
+                    if (voiceEnabled) {
+                        context.stopService(Intent(context, VoiceCommandService::class.java))
+                        voiceEnabled = false
+                    } else if (ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED) {
+                            requestNotificationsThenStart()
+                    } else {
+                        microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(
+                    stringResource(
+                        if (voiceEnabled) R.string.voice_assistant_disable
+                        else R.string.voice_assistant_enable
+                    )
                 )
             }
         }

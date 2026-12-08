@@ -1,6 +1,7 @@
 package com.musheer360.swiftslate.service
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,9 +14,12 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import android.view.HapticFeedbackConstants
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.speech.tts.TextToSpeech
 import com.musheer360.swiftslate.api.GeminiClient
 import com.musheer360.swiftslate.api.OpenAICompatibleClient
 import com.musheer360.swiftslate.manager.CommandManager
@@ -23,6 +27,9 @@ import com.musheer360.swiftslate.manager.KeyManager
 import com.musheer360.swiftslate.manager.StatsManager
 import com.musheer360.swiftslate.model.Command
 import com.musheer360.swiftslate.model.CommandType
+import com.musheer360.swiftslate.model.GeminiModels
+import com.musheer360.swiftslate.model.PrefKeys
+import com.musheer360.swiftslate.model.ProviderType
 import com.musheer360.swiftslate.ui.processtext.ProcessTextEdit
 import com.musheer360.swiftslate.ui.processtext.ProcessTextReplacementBridge
 import com.musheer360.swiftslate.ui.processtext.resolveProcessTextEdit
@@ -44,6 +51,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.ByteArrayOutputStream
+import java.util.ArrayDeque
+import java.util.Locale
 
 class AssistantService : AccessibilityService() {
 
@@ -52,6 +62,8 @@ class AssistantService : AccessibilityService() {
     private lateinit var statsManager: StatsManager
     private val client = GeminiClient()
     private val openAIClient = OpenAICompatibleClient()
+    private var screenReader: TextToSpeech? = null
+    private var screenReaderReady = false
     private val serviceJob = SupervisorJob()
     // Any exception escaping a coroutine launched from the accessibility service would kill
     // the whole process with no UI to crash into (the Settings toggle stays "on" regardless,
@@ -113,6 +125,11 @@ class AssistantService : AccessibilityService() {
         const val TRIGGER_REFRESH_INTERVAL_MS = 5_000L
         const val PROCESSING_WATCHDOG_MS = 120_000L
         const val FOCUS_FALLBACK_MIN_INTERVAL_MS = 300L
+        const val MAX_ACCESSIBILITY_NODES = 500
+        const val MAX_SCREEN_TEXT_CHARS = 5_000
+        const val MAX_SPEECH_CHARS = 4_000
+        const val MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
+        const val NOTIFICATION_SHADE_SETTLE_MS = 500L
         val SPINNER_FRAMES = arrayOf("◐", "◓", "◑", "◒")
     }
 
@@ -122,6 +139,9 @@ class AssistantService : AccessibilityService() {
             keyManager = (applicationContext as SwiftSlateApp).keyManager
             commandManager = CommandManager(applicationContext)
             statsManager = StatsManager(applicationContext)
+            VoiceCommandBridge.handler = { command ->
+                handler.post { handleVoiceCommand(command) }
+            }
             updateTriggers()
         } catch (e: Exception) {
             // This callback runs on the binder thread with no framework guard: an exception
@@ -130,6 +150,250 @@ class AssistantService : AccessibilityService() {
             // event path and command path already handle an uninitialized manager (#125).
             Log.w(TAG, "onServiceConnected failed; service will stay inert until re-enabled", e)
         }
+    }
+
+    private fun handleVoiceCommand(command: VoiceCommand) {
+        handler.postDelayed({
+            when (command) {
+                VoiceCommand.AnalyzeScreen -> analyzeActiveScreen()
+                VoiceCommand.ReadScreen -> readActiveScreen()
+                is VoiceCommand.ClickControl -> clickAccessibleControl(command.label)
+            }
+        }, NOTIFICATION_SHADE_SETTLE_MS)
+    }
+
+    private fun analyzeActiveScreen() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            speakVoiceResult(getString(R.string.voice_error_screenshot_unsupported))
+            return
+        }
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ContextCompat.getMainExecutor(this),
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                        val hardwareBuffer = screenshot.hardwareBuffer
+                        try {
+                            val hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
+                                ?: throw IllegalStateException("Could not read screenshot buffer")
+                            val softwareBitmap = try {
+                                hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            } finally {
+                                hardwareBitmap.recycle()
+                            }
+                            val bitmap = softwareBitmap ?: throw IllegalStateException("Could not convert screenshot")
+                            val jpeg = try {
+                                val maxSide = 1440
+                                val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
+                                val resized = if (scale < 1f) {
+                                    Bitmap.createScaledBitmap(
+                                        bitmap,
+                                        (bitmap.width * scale).toInt().coerceAtLeast(1),
+                                        (bitmap.height * scale).toInt().coerceAtLeast(1),
+                                        true
+                                    )
+                                } else bitmap
+                                try {
+                                    ByteArrayOutputStream().use { output ->
+                                        check(resized.compress(Bitmap.CompressFormat.JPEG, 72, output)) {
+                                            "Could not encode screenshot"
+                                        }
+                                        output.toByteArray()
+                                    }
+                                } finally {
+                                    if (resized !== bitmap) resized.recycle()
+                                }
+                            } finally {
+                                bitmap.recycle()
+                            }
+                            if (jpeg.size > MAX_SCREENSHOT_BYTES) {
+                                jpeg.fill(0)
+                                speakVoiceResult(getString(R.string.voice_error_screenshot_too_large))
+                                return
+                            }
+                            sendScreenshotToGemini(jpeg)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Could not prepare user-approved screenshot", e)
+                            speakVoiceResult(getString(R.string.voice_error_screenshot))
+                        } finally {
+                            hardwareBuffer.close()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        Log.w(TAG, "Accessibility screenshot failed: $errorCode")
+                        speakVoiceResult(getString(R.string.voice_error_screenshot))
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not request accessibility screenshot", e)
+            speakVoiceResult(getString(R.string.voice_error_screenshot))
+        }
+    }
+
+    private fun sendScreenshotToGemini(jpeg: ByteArray) {
+        val job = serviceScope.launch {
+            val settings = getSharedPreferences("settings", Context.MODE_PRIVATE)
+            val provider = settings.getString(PrefKeys.PROVIDER_TYPE, ProviderType.GEMINI)
+            if (provider != ProviderType.GEMINI) {
+                speakVoiceResult(getString(R.string.voice_error_gemini_provider))
+                return@launch
+            }
+            val key = keyManager.getNextKey()
+            if (key == null) {
+                speakVoiceResult(getString(R.string.voice_error_no_available_key))
+                return@launch
+            }
+            val model = GeminiModels.sanitize(settings.getString(PrefKeys.GEMINI_MODEL, null))
+            val description = GeminiClient.analyzeScreenshot(jpeg, key, model).getOrElse { error ->
+                Log.w(TAG, "Gemini screen analysis failed", error)
+                getString(R.string.voice_error_analysis)
+            }
+            speakVoiceResult(description)
+        }
+        job.invokeOnCompletion { jpeg.fill(0) }
+    }
+
+    private fun readActiveScreen() {
+        val text = readVisibleAccessibleText()
+        if (text.isBlank()) {
+            speakVoiceResult(getString(R.string.voice_error_no_screen_text))
+        } else {
+            speakVoiceResult(text)
+        }
+    }
+
+    private fun readVisibleAccessibleText(): String {
+        val root = try { rootInActiveWindow } catch (e: Exception) {
+            Log.w(TAG, "Could not read active accessibility window", e)
+            null
+        } ?: return ""
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        val pieces = LinkedHashSet<String>()
+        queue.add(root)
+        var visited = 0
+        var textLength = 0
+        try {
+            while (queue.isNotEmpty() && visited < MAX_ACCESSIBILITY_NODES && textLength < MAX_SCREEN_TEXT_CHARS) {
+                val node = queue.removeFirst()
+                visited++
+                try {
+                    if (!node.isPassword) {
+                        if (node.isVisibleToUser) {
+                            sequenceOf(node.text, node.contentDescription).forEach { value ->
+                                val remaining = MAX_SCREEN_TEXT_CHARS - textLength
+                                val text = value?.toString()?.trim()?.takeIf(String::isNotBlank)
+                                    ?.take(remaining)
+                                if (text != null && pieces.add(text)) textLength += text.length
+                            }
+                        }
+                        for (index in 0 until node.childCount) {
+                            node.getChild(index)?.let(queue::addLast)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not inspect an accessibility node while reading screen text", e)
+                } finally {
+                    node.safeRecycle()
+                }
+            }
+        } finally {
+            while (queue.isNotEmpty()) queue.removeFirst().safeRecycle()
+        }
+        return pieces.joinToString(". ").take(MAX_SCREEN_TEXT_CHARS)
+    }
+
+    private fun clickAccessibleControl(label: String) {
+        val root = try { rootInActiveWindow } catch (e: Exception) {
+            Log.w(TAG, "Could not inspect active window for requested control", e)
+            null
+        } ?: run {
+            speakVoiceResult(getString(R.string.voice_error_control_not_found, label))
+            return
+        }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        var candidate: AccessibilityNodeInfo? = null
+        var ambiguous = false
+        var scanTruncated = false
+        var scanFailed = false
+        try {
+            while (queue.isNotEmpty() && visited < MAX_ACCESSIBILITY_NODES) {
+                val node = queue.removeFirst()
+                visited++
+                var keepNode = false
+                try {
+                    val matchesLabel = node.text?.toString()?.trim().equals(label, ignoreCase = true) ||
+                        node.contentDescription?.toString()?.trim().equals(label, ignoreCase = true)
+                    if (node.isVisibleToUser && node.isClickable && matchesLabel) {
+                        if (candidate == null) {
+                            candidate = node
+                            keepNode = true
+                        } else {
+                            ambiguous = true
+                        }
+                    }
+                    for (index in 0 until node.childCount) {
+                        node.getChild(index)?.let(queue::addLast)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not inspect an accessibility node while finding a control", e)
+                    scanFailed = true
+                } finally {
+                    if (!keepNode) node.safeRecycle()
+                }
+            }
+            scanTruncated = queue.isNotEmpty()
+        } finally {
+            while (queue.isNotEmpty()) queue.removeFirst().safeRecycle()
+        }
+        val scanIncomplete = scanTruncated || scanFailed
+        val clicked = !ambiguous && !scanIncomplete && candidate?.let {
+            try { it.refresh() && it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            catch (e: Exception) {
+                Log.w(TAG, "Could not activate the confirmed accessible control", e)
+                false
+            }
+        } == true
+        val result = when {
+            clicked -> getString(R.string.voice_click_completed, label)
+            ambiguous -> getString(R.string.voice_error_control_ambiguous, label)
+            scanIncomplete -> getString(R.string.voice_error_control_scan_incomplete)
+            candidate != null -> getString(R.string.voice_error_control_click_failed, label)
+            else -> getString(R.string.voice_error_control_not_found, label)
+        }
+        candidate?.safeRecycle()
+        speakVoiceResult(result)
+    }
+
+    private fun speakVoiceResult(text: String) {
+        handler.post {
+            if (screenReader == null) {
+                screenReader = TextToSpeech(this) { status ->
+                    screenReaderReady = status == TextToSpeech.SUCCESS
+                    if (screenReaderReady) {
+                        screenReader?.language = Locale.getDefault()
+                        speakVoiceResultNow(text)
+                    } else {
+                        Log.w(TAG, "Text-to-speech initialization failed")
+                    }
+                }
+            } else if (screenReaderReady) {
+                speakVoiceResultNow(text)
+            }
+        }
+    }
+
+    private fun speakVoiceResultNow(text: String) {
+        screenReader?.speak(
+            text.take(MAX_SPEECH_CHARS),
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "swift_slate_voice_result"
+        )
     }
 
     private fun updateTriggers() {
@@ -1052,6 +1316,10 @@ class AssistantService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        VoiceCommandBridge.handler = null
+        screenReader?.stop()
+        screenReader?.shutdown()
+        screenReader = null
         flushPendingClipRestore()
         isProcessing.set(false)
         lastReplacedText = null

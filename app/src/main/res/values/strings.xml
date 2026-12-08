@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">SwiftSlate</string>
     <string name="accessibility_service_label">SwiftSlate Assistant</string>
-    <string name="accessibility_service_desc">Provides system-wide AI text replacements when trigger commands are typed.</string>
+    <string name="accessibility_service_desc">Provides system-wide AI text replacements. Voice requests are confirmed before reading accessible text, capturing the current screen for Gemini, or clicking an accessible control.</string>
 
     <!-- Dashboard -->
     <string name="dashboard_title">Dashboard</string>
@@ -15,6 +15,40 @@
     <string name="dashboard_favorite_command">Top Command</string>
     <string name="dashboard_no_data">—</string>
     <string name="dashboard_last_7_days">Last 7 Days</string>
+    <string name="voice_assistant_title">Jarvis voice assistant</string>
+    <string name="voice_assistant_description">Enable listening to use the offline Jarvis wake word. The Portuguese speech model downloads once; afterward recognition runs locally. Say “Jarvis, analisar a tela”, “Jarvis, ler a tela” or “Jarvis, clique em Enviar”. Reading, screen analysis, and clicks require confirmation.</string>
+    <string name="voice_assistant_enable">Enable listening</string>
+    <string name="voice_assistant_disable">Stop listening</string>
+    <string name="voice_notification_title">Jarvis is listening</string>
+    <string name="voice_notification_channel">Jarvis voice assistant</string>
+    <string name="voice_state_starting">Starting offline voice recognition…</string>
+    <string name="voice_state_downloading">Downloading offline speech model: %1$d%%</string>
+    <string name="voice_state_listening">Say “Jarvis” followed by a command.</string>
+    <string name="voice_stop">Stop</string>
+    <string name="voice_error_microphone_permission">Microphone permission is required. Re-enable listening from SwiftSlate.</string>
+    <string name="voice_error_unavailable">Offline voice recognition could not start.</string>
+    <string name="voice_confirmation_channel">Jarvis action confirmations</string>
+    <string name="voice_confirmation_title">Confirm Jarvis action</string>
+    <string name="voice_confirmation_tap">Tap to review the requested action.</string>
+    <string name="voice_confirmation_confirm">Confirm</string>
+    <string name="voice_confirmation_cancel">Cancel</string>
+    <string name="voice_confirm_screen_upload">Capture the current screen and send it once to the configured Gemini model? This may incur API charges. The image will not be saved.</string>
+    <string name="voice_confirm_read_screen">Read accessible text from the current screen aloud?</string>
+    <string name="voice_confirm_click">Click the accessible control “%1$s” in the current window?</string>
+    <string name="voice_error_screenshot_unsupported">Screen capture requires Android 11 or later.</string>
+    <string name="voice_error_screenshot_too_large">The screen image is too large to send safely.</string>
+    <string name="voice_error_screenshot">Could not capture the current screen.</string>
+    <string name="voice_error_gemini_provider">Select Google Gemini in Settings to analyze a screen.</string>
+    <string name="voice_error_analysis">Gemini could not analyze the current screen.</string>
+    <string name="voice_error_no_available_key">No Gemini key is currently available. Check your keys or wait for rate limits to reset.</string>
+    <string name="voice_error_no_screen_text">No readable text was found in the current window.</string>
+    <string name="voice_error_control_not_found">Could not find a clickable control labeled “%1$s” in the current window.</string>
+    <string name="voice_error_control_ambiguous">More than one clickable control is labeled “%1$s”. Nothing was clicked.</string>
+    <string name="voice_error_control_scan_incomplete">Could not safely inspect the entire window. Nothing was clicked.</string>
+    <string name="voice_error_control_click_failed">Found “%1$s”, but could not activate it.</string>
+    <string name="voice_click_completed">Clicked “%1$s”.</string>
+    <string name="voice_error_accessibility_disabled">Enable the SwiftSlate accessibility service before using this action.</string>
+    <string name="voice_error_enable_accessibility">Enable the SwiftSlate accessibility service before enabling Jarvis.</string>
 
     <!-- Keys -->
     <string name="keys_title">API Keys</string>
